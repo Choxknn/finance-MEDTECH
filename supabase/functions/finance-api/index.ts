@@ -283,7 +283,11 @@ Deno.serve(async req=>{
     await query(db.from('profiles').update({last_seen_at:new Date().toISOString()}).eq('id',profile.id));
     const signedAt=auth.data.user.last_sign_in_at;if(signedAt&&(!profile.last_login_at||Date.parse(signedAt)>Date.parse(profile.last_login_at)))await query(db.from('profiles').update({last_login_at:signedAt}).eq('id',profile.id));
     const preparedMembers=isAdmin?await query(db.from('member_invites').select('id,student_id,name_prefix,first_name,last_name,year').in('status',['draft','pending'])):[];
-    const preparedBills=isAdmin?await query(db.from('prepared_bill_members').select('round_id,invite_id')):[];
+    const preparedBillAssignments=isAdmin?await query(db.from('prepared_bill_members').select('round_id,invite_id')):[];
+    const preparedBillInviteIds=[...new Set(preparedBillAssignments.map((b:any)=>b.invite_id).filter(Boolean))];
+    const preparedBillInvites=preparedBillInviteIds.length?await query(db.from('member_invites').select('id,student_id,status').in('id',preparedBillInviteIds).in('status',['draft','pending','processing'])):[];
+    const activePreparedInviteIds=new Set(preparedBillInvites.map((i:any)=>i.id));
+    const preparedBills=preparedBillAssignments.filter((b:any)=>activePreparedInviteIds.has(b.invite_id));
     const onlineUsers=isAdmin?await query(db.from('profiles').select('id,student_id,name,last_seen_at').eq('active',true).is('deleted_at',null).gte('last_seen_at',new Date(Date.now()-90000).toISOString()).order('last_seen_at',{ascending:false})):[];
     const recentLogins=isAdmin?await query(db.from('profiles').select('id,student_id,name,last_login_at').eq('active',true).is('deleted_at',null).not('last_login_at','is',null).order('last_login_at',{ascending:false}).limit(10)):[];
     await query(db.rpc('purge_trash',{p_all:false,p_actor:null}));
@@ -342,8 +346,24 @@ Deno.serve(async req=>{
     const assignedProfiles=assignedIds.length?await query(db.from('profiles').select('student_id').in('id',assignedIds).eq('active',true).is('deleted_at',null)):[];
     const waitingAssignments=isAdmin?preparedBills:await query(db.from('prepared_bill_members').select('round_id,invite_id'));
     const waitingIds=[...new Set(waitingAssignments.filter((b:any)=>openRoundIds.has(b.round_id)).map((b:any)=>b.invite_id).filter(validUuid))];
-    const waitingPeople=waitingIds.length?await query(db.from('member_invites').select('student_id').in('id',waitingIds).in('status',['draft','pending','processing'])):[];
-    const assignedCount=new Set([...assignedProfiles,...waitingPeople].map((p:any)=>p.student_id)).size;
+    const waitingPeople=waitingIds.length?await query(db.from('member_invites').select('id,student_id').in('id',waitingIds).in('status',['draft','pending','processing'])):[];
+    const waitingPeopleById=new Map(waitingPeople.map((p:any)=>[p.id,p]));
+    const assignedCount=new Set([...assignedProfiles,...waitingPeople].map((p:any)=>p.student_id).filter(Boolean)).size;
+    const roundProgressMap=new Map<string,{paid:number,charged:number,waiting:Set<string>}>();
+    for(const c of eligibleCharges){
+     const row=roundProgressMap.get(c.round_id)||{paid:0,charged:0,waiting:new Set<string>()};
+     const receipt=approvedByCharge.get(c.id),total=payerTotals.find((t:any)=>t.id===c.id);
+     row.charged++;
+     if(receipt&&total&&Math.round(receipt.amount*100)>=Math.round(Number(total.total_amount)*100))row.paid++;
+     roundProgressMap.set(c.round_id,row);
+    }
+    for(const assignment of waitingAssignments){
+     if(!openRoundIds.has(assignment.round_id)||!waitingPeopleById.has(assignment.invite_id))continue;
+     const row=roundProgressMap.get(assignment.round_id)||{paid:0,charged:0,waiting:new Set<string>()};
+     row.waiting.add(assignment.invite_id);
+     roundProgressMap.set(assignment.round_id,row);
+    }
+    const billProgress=[...roundProgressMap].map(([round_id,row])=>({round_id,paid:row.paid,waiting:row.waiting.size,total:row.charged+row.waiting.size,unpaid:Math.max(0,row.charged+row.waiting.size-row.paid)}));
     const recentPayers={assigned:assignedCount,total:payerProfiles.length,people:payerProfiles.slice(0,10).map((p:any)=>({suffix:String(p.student_id||'—').slice(-2),initial:Array.from(String(p.name||'สมาชิก').trim())[0]||'ส'}))};
 
     const visiblePayments=(isAdmin?allPayments:allPayments.filter((p:any)=>p.profile_id===profile.id));
@@ -356,7 +376,7 @@ Deno.serve(async req=>{
     const refProfiles=[...profiles,...refCharges.map((c:any)=>c.profile_snapshot).filter(Boolean),...(isAdmin?allPayments:visiblePayments).map((p:any)=>p.member_snapshot).filter(Boolean)];
     for(const p of allPayments){p.charge_id??=p.charge_snapshot?.id;p.profile_id??=p.member_snapshot?.id;delete p.charge_snapshot;delete p.member_snapshot}
     const legacyQuery=db.from('legacy_payments').select('id,student_id,profile_id,title,amount,paid_at,original_status,drive_file_id,evidence_state').order('paid_at',{ascending:false});const legacyPayments=await query(isAdmin?legacyQuery:legacyQuery.eq('profile_id',profile.id));
-    return json({profile:profiles.find((p:any)=>p.id===profile.id),data:{shop_orders:await query((isAdmin?db.from('shop_orders').select('*').is('deleted_at',null).eq('checkout_draft',false):db.from('shop_orders').select('*').is('deleted_at',null).eq('checkout_draft',false).eq('profile_id',profile.id)).order('created_at',{ascending:false}).limit(100)),online_users:onlineUsers,prepared_members:preparedMembers,prepared_bills:preparedBills,recent_logins:recentLogins,legacy_payments:legacyPayments,recent_payers:recentPayers,fund_monthly:fundMonthly([],allIncomes,allExpenses),fund_collections:fundCollections,campaigns,...(announcements===undefined?{}:{announcements}),payment_qrs:paymentQrs,settings:settings.data,rounds:activeRounds,charges:activeCharges,profiles:activeProfiles,payments:visiblePayments.filter((p:any)=>!p.deleted_at),incomes:incomes.filter((i:any)=>!i.deleted_at),expenses:expenses.filter((e:any)=>!e.deleted_at),references:{rounds:refRounds,charges:refCharges,profiles:refProfiles},trash,notifications,charge_notice_states:chargeNoticeStates,audit,fund_totals:{income,expense:expenseTotal}}});
+    return json({profile:profiles.find((p:any)=>p.id===profile.id),data:{shop_orders:await query((isAdmin?db.from('shop_orders').select('*').is('deleted_at',null).eq('checkout_draft',false):db.from('shop_orders').select('*').is('deleted_at',null).eq('checkout_draft',false).eq('profile_id',profile.id)).order('created_at',{ascending:false}).limit(100)),online_users:onlineUsers,prepared_members:preparedMembers,prepared_bills:preparedBills,bill_progress:billProgress,recent_logins:recentLogins,legacy_payments:legacyPayments,recent_payers:recentPayers,fund_monthly:fundMonthly([],allIncomes,allExpenses),fund_collections:fundCollections,campaigns,...(announcements===undefined?{}:{announcements}),payment_qrs:paymentQrs,settings:settings.data,rounds:activeRounds,charges:activeCharges,profiles:activeProfiles,payments:visiblePayments.filter((p:any)=>!p.deleted_at),incomes:incomes.filter((i:any)=>!i.deleted_at),expenses:expenses.filter((e:any)=>!e.deleted_at),references:{rounds:refRounds,charges:refCharges,profiles:refProfiles},trash,notifications,charge_notice_states:chargeNoticeStates,audit,fund_totals:{income,expense:expenseTotal}}});
    }
    case 'storage-delete':{requireAdmin();if(input.confirmation!=='ลบรูปถาวร')throw Error('ยืนยันลบรูปถาวรก่อน');await deleteEvidenceByAdmin(db,text(input.path,100),profile.name);return json({ok:true});}
    case 'replace-evidence':{requireAdmin();const kinds:any={'payment':['payments','drive_file_id'],'expense':['expenses','drive_file_id'],'expense-receipt':['expenses','receipt_file_id'],'income':['manual_incomes','drive_file_id'],'income-receipt':['manual_incomes','receipt_file_id']};const target=kinds[input.kind];if(!target)throw Error('ประเภทรายการไม่ถูกต้อง');const record=await query(db.from(target[0]).select('id,deleted_at').eq('id',text(input.id,36)).single());if(record.deleted_at)throw Error('กู้คืนรายการก่อนอัปโหลดหลักฐาน');const image=input.kind.endsWith('receipt')?await validateReceipt(file):await validateImage(file);const stored=await uploadDrive(image,input.kind+'-replacement-'+record.id);try{await query(db.from(target[0]).update({[target[1]]:stored}).eq('id',record.id));}catch(e){await deleteDrive(stored);throw e}await query(db.from('audit').insert({actor:profile.name,action:'เปลี่ยนหลักฐาน '+input.kind+' '+record.id}));return json({ok:true});}

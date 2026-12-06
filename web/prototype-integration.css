@@ -357,3 +357,6 @@ body .page-head button[data-action="new-expense"]:hover,body .page-head button[d
   }
 }
 
+
+/* Separate each member bill card: the bill cards are wrapped in .mp-bill-wrap. */
+.material-shell[data-clay-view=bills] .mp-bill-wrap+.mp-bill-wrap{margin-top:18px}

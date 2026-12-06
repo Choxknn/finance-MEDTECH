@@ -30,8 +30,10 @@ function compareMemberAccessAndStudentId(a,b){
  return left.localeCompare(right,'en',{numeric:true,sensitivity:'base'})||String(a.id??'').localeCompare(String(b.id??''));
 }
 function billRoundProgress(r){
+ const summary=(db.bill_progress||[]).find(x=>x.round_id===r.id);
+ if(summary)return {paid:Number(summary.paid)||0,waiting:Number(summary.waiting)||0,total:Number(summary.total)||0,unpaid:Number(summary.unpaid)||0};
  const charges=(db.charges||[]).filter(c=>c.round_id===r.id&&!c.deleted_at);
- const waiting=(db.prepared_bills||[]).filter(b=>b.round_id===r.id).length;
+ const waiting=new Set((db.prepared_bills||[]).filter(b=>b.round_id===r.id).map(b=>b.invite_id)).size;
  const paidCount=charges.filter(c=>balance(c)<=0).length;
  const total=charges.length+waiting;
  return {paid:paidCount,waiting,total,unpaid:Math.max(0,total-paidCount)};

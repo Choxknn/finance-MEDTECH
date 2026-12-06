@@ -41,8 +41,8 @@ function mpRecentPayers(){
 function mpProgress(charges){
  const summary=db.recent_payers,total=Math.max(0,Number(summary?.assigned)||0),paidPeople=Math.min(total,Math.max(0,Number(summary?.total)||0)),waiting=Math.max(0,Number(summary?.waiting)||0);
  if(!total)return '';
- const billNames=[...new Set(charges.map(c=>round(c.round_id)?.title).filter(Boolean))];
- const billName=billNames.length===1?billNames[0]:billNames.length>1?'หลายบิล':'รายการบิล';
+ const latestRound=(db.rounds||[]).filter(r=>!r.deleted_at&&!r.archived).slice().sort((a,b)=>String(b.created_at||'').localeCompare(String(a.created_at||'')))[0];
+ const billName=latestRound?.title||'รายการบิล';
  const cardTitle=`ความคืบหน้าบิล · ${billName}`;
  const percent=Math.min(100,paidPeople/total*100);
  return mpCard(cardTitle,'',`<div class="mp-progress-top"><div class="mp-ring"><svg viewBox="0 0 82 82" aria-hidden="true"><circle cx="41" cy="41" r="35" fill="none" stroke="#f5eaf0" stroke-width="7"/><circle cx="41" cy="41" r="35" fill="none" stroke="#ce5378" stroke-width="7" stroke-linecap="round" pathLength="100" stroke-dasharray="${percent} 100"/></svg><div class="mp-ring-label"><span>${paidPeople}/${total}</span><small>ชำระแล้ว</small></div></div><div class="mp-progress-copy"><h3>ขอบคุณที่ช่วยดูแลส่วนกลาง ♡</h3><p>ชำระแล้ว ${paidPeople} จาก ${total} คน${waiting?` · รอสมัคร ${waiting} คน`:''}</p>${mpRecentPayers()}</div></div>`, '','mp-progress-card');

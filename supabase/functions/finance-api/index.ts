@@ -325,46 +325,57 @@ Deno.serve(async req=>{
     const payerCharges=await query(db.from('charges').select('id,profile_id,round_id').is('deleted_at',null));
     const openRoundIds=new Set(rounds.filter((r:any)=>!r.deleted_at&&!r.archived).map((r:any)=>r.id));
     const validUuid=(value:unknown)=>typeof value==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
-    // Deleted members may leave historical charges with a null profile_id.
-    const eligibleCharges=payerCharges.filter((c:any)=>openRoundIds.has(c.round_id)&&validUuid(c.profile_id));
+    const candidateCharges=payerCharges.filter((c:any)=>openRoundIds.has(c.round_id)&&validUuid(c.profile_id));
+    const candidateProfileIds=[...new Set(candidateCharges.map((c:any)=>c.profile_id))];
+    const eligibleProfiles=candidateProfileIds.length?await query(db.from('profiles').select('id,student_id,name,role,active,deleted_at').in('id',candidateProfileIds).eq('role','member').eq('active',true).is('deleted_at',null)):[];
+    const eligibleProfileById=new Map(eligibleProfiles.map((p:any)=>[p.id,p]));
+    const eligibleCharges=candidateCharges.filter((c:any)=>eligibleProfileById.has(c.profile_id));
+    const personKey=(person:any,prefix='profile')=>{const sid=String(person?.student_id||'').trim();return sid?'student:'+sid:prefix+':'+String(person?.id||'');};
     const payerTotals=eligibleCharges.length?await query(db.rpc('charge_totals',{p_ids:eligibleCharges.map((c:any)=>c.id)})):[];
     const approvedByCharge=new Map<string,{amount:number,at:string}>();
     for(const p of allPayments){if(p.status!=='approved'||p.deleted_at||!p.charge_id)continue;const prior=approvedByCharge.get(p.charge_id)||{amount:0,at:''};prior.amount+=Number(p.amount);const at=p.reviewed_at||p.created_at;if(at>prior.at)prior.at=at;approvedByCharge.set(p.charge_id,prior);}
+    const chargeIsPaid=(c:any)=>{const receipt=approvedByCharge.get(c.id),total=payerTotals.find((t:any)=>t.id===c.id);return !!receipt&&!!total&&Math.round(receipt.amount*100)>=Math.round(Number(total.total_amount)*100);};
     const personPaymentProgress=new Map<string,{complete:boolean,latest:string}>();
     for(const c of eligibleCharges){
-     const receipt=approvedByCharge.get(c.id),total=payerTotals.find((t:any)=>t.id===c.id);
-     const complete=!!receipt&&!!total&&Math.round(receipt.amount*100)>=Math.round(Number(total.total_amount)*100);
+     const receipt=approvedByCharge.get(c.id),complete=chargeIsPaid(c);
      const prior=personPaymentProgress.get(c.profile_id)||{complete:true,latest:''};
      prior.complete=prior.complete&&complete;
      if(receipt?.at&&receipt.at>prior.latest)prior.latest=receipt.at;
      personPaymentProgress.set(c.profile_id,prior);
     }
     const latestByPerson=new Map([...personPaymentProgress].filter(([,p])=>p.complete&&p.latest).map(([id,p])=>[id,p.latest]));
-    const payerProfiles=latestByPerson.size?await query(db.from('profiles').select('id,student_id,name').in('id',[...latestByPerson.keys()]).eq('active',true).is('deleted_at',null)):[];
+    const payerProfiles=eligibleProfiles.filter((p:any)=>latestByPerson.has(p.id));
     payerProfiles.sort((a:any,b:any)=>(latestByPerson.get(a.id)||'').localeCompare(latestByPerson.get(b.id)||'')||a.id.localeCompare(b.id));
-    const assignedIds=[...new Set(eligibleCharges.map((c:any)=>c.profile_id))];
-    const assignedProfiles=assignedIds.length?await query(db.from('profiles').select('student_id').in('id',assignedIds).eq('active',true).is('deleted_at',null)):[];
     const waitingAssignments=isAdmin?preparedBills:await query(db.from('prepared_bill_members').select('round_id,invite_id'));
     const waitingIds=[...new Set(waitingAssignments.filter((b:any)=>openRoundIds.has(b.round_id)).map((b:any)=>b.invite_id).filter(validUuid))];
     const waitingPeople=waitingIds.length?await query(db.from('member_invites').select('id,student_id').in('id',waitingIds).in('status',['draft','pending','processing'])):[];
     const waitingPeopleById=new Map(waitingPeople.map((p:any)=>[p.id,p]));
-    const assignedCount=new Set([...assignedProfiles,...waitingPeople].map((p:any)=>p.student_id).filter(Boolean)).size;
-    const roundProgressMap=new Map<string,{paid:number,charged:number,waiting:Set<string>}>();
+    const registeredPersonKeys=new Set(eligibleProfiles.map((p:any)=>personKey(p)));
+    const waitingPersonKeys=new Set<string>();
+    for(const person of waitingPeople){const key=personKey(person,'invite');if(!registeredPersonKeys.has(key))waitingPersonKeys.add(key);}
+    const assignedCount=registeredPersonKeys.size+waitingPersonKeys.size;
+    const roundPeople=new Map<string,Map<string,{charges:any[]}>>();
     for(const c of eligibleCharges){
-     const row=roundProgressMap.get(c.round_id)||{paid:0,charged:0,waiting:new Set<string>()};
-     const receipt=approvedByCharge.get(c.id),total=payerTotals.find((t:any)=>t.id===c.id);
-     row.charged++;
-     if(receipt&&total&&Math.round(receipt.amount*100)>=Math.round(Number(total.total_amount)*100))row.paid++;
-     roundProgressMap.set(c.round_id,row);
+     const person=eligibleProfileById.get(c.profile_id),key=personKey(person);
+     const people=roundPeople.get(c.round_id)||new Map<string,{charges:any[]}>();
+     const group=people.get(key)||{charges:[]};group.charges.push(c);people.set(key,group);roundPeople.set(c.round_id,people);
     }
+    const roundWaiting=new Map<string,Map<string,any>>();
     for(const assignment of waitingAssignments){
-     if(!openRoundIds.has(assignment.round_id)||!waitingPeopleById.has(assignment.invite_id))continue;
-     const row=roundProgressMap.get(assignment.round_id)||{paid:0,charged:0,waiting:new Set<string>()};
-     row.waiting.add(assignment.invite_id);
-     roundProgressMap.set(assignment.round_id,row);
+     if(!openRoundIds.has(assignment.round_id))continue;
+     const person=waitingPeopleById.get(assignment.invite_id);if(!person)continue;
+     const key=personKey(person,'invite'),registered=roundPeople.get(assignment.round_id);
+     if(registered?.has(key))continue;
+     const people=roundWaiting.get(assignment.round_id)||new Map<string,any>();people.set(key,person);roundWaiting.set(assignment.round_id,people);
     }
-    const billProgress=[...roundProgressMap].map(([round_id,row])=>({round_id,paid:row.paid,waiting:row.waiting.size,total:row.charged+row.waiting.size,unpaid:Math.max(0,row.charged+row.waiting.size-row.paid)}));
-    const recentPayers={assigned:assignedCount,total:payerProfiles.length,people:payerProfiles.slice(0,10).map((p:any)=>({suffix:String(p.student_id||'—').slice(-2),initial:Array.from(String(p.name||'สมาชิก').trim())[0]||'ส'}))};
+    const roundIds=new Set([...roundPeople.keys(),...roundWaiting.keys()]);
+    const billProgress=[...roundIds].map(round_id=>{
+     const people=roundPeople.get(round_id)||new Map<string,{charges:any[]}>(),waiting=roundWaiting.get(round_id)||new Map<string,any>();
+     let paid=0;for(const person of people.values())if(person.charges.length&&person.charges.every(chargeIsPaid))paid++;
+     const waitingCount=waiting.size,total=people.size+waitingCount;
+     return {round_id,paid,waiting:waitingCount,total,unpaid:Math.max(0,total-paid),complete:total>0&&waitingCount===0&&paid===total};
+    });
+    const recentPayers={assigned:assignedCount,waiting:waitingPersonKeys.size,total:payerProfiles.length,people:payerProfiles.slice(0,10).map((p:any)=>({suffix:String(p.student_id||'—').slice(-2),initial:Array.from(String(p.name||'สมาชิก').trim())[0]||'ส'}))};
 
     const visiblePayments=(isAdmin?allPayments:allPayments.filter((p:any)=>p.profile_id===profile.id));
     const activeRounds=rounds.filter((r:any)=>!r.deleted_at),activeProfiles=profiles.filter((p:any)=>!p.deleted_at);

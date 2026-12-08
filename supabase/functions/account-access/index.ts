@@ -137,7 +137,7 @@ Deno.serve(async req=>{
   }catch(error){
    // Never undo an accepted signup when the finish response was lost.
    const state=await query(db.from('member_invites').select('status').eq('token_hash',tokenHash).single());
-   if(state.status==='used'){if(userId)queueNewMemberPush(db,invite,userId);return json({ok:true});
+   if(state.status==='used'){if(userId)queueNewMemberPush(db,invite,userId);return json({ok:true});}
    if(!completed){if(userId){const removed=await db.auth.admin.deleteUser(userId);if(removed.error)throw Error('สร้างบัญชีไม่สำเร็จ กรุณาติดต่อผู้ดูแลระบบ')}await query(db.from('member_invites').update({status:'pending'}).eq('token_hash',tokenHash).eq('status','processing'))}
    throw error;
   }

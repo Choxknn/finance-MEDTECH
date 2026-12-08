@@ -59,7 +59,7 @@ export async function sendAdminPush(
       await webpush.sendNotification({
         endpoint: subscription.endpoint,
         keys: { p256dh: subscription.p256dh, auth: subscription.auth },
-      }, message, { TTL: 60, urgency: 'high' });
+      }, message, { TTL: 3600, urgency: 'high' });
       sent++;
     } catch (error) {
       const status = Number((error as any)?.statusCode || (error as any)?.status || 0);

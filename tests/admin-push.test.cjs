@@ -4,6 +4,9 @@ const assert = require('node:assert/strict');
 
 const read = file => fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
 const api = read('supabase/functions/finance-api/index.ts');
+const accountAccess = read('supabase/functions/account-access/index.ts');
+const lineLogin = read('supabase/functions/line-login/index.ts');
+const shop = read('supabase/functions/_shared/shop.ts');
 const helper = read('supabase/functions/_shared/admin-push.ts');
 const migration = read('supabase/migrations/20261208174654_admin_push_subscriptions.sql');
 const frontend = read('web/admin-push.js');
@@ -53,5 +56,16 @@ assert.match(api, /queueAdminPaymentPush\(db,pid,charge\.rounds\.title,value\)/)
 assert.equal((api.match(/queueAdminPaymentPush\(db,pid,charge\.rounds\.title,value\)/g) || []).length, 2,
   'both overpaid and manual-review slip outcomes must alert admins');
 assert.match(api, /case 'admin-push-test':[\s\S]*?requireAdmin\(\)/);
+assert.match(helper, /export function queueAdminPush/);
+assert.match(helper, /runtime\?\.waitUntil|runtime\.waitUntil/);
+assert.match(accountAccess, /function queueNewMemberPush/);
+assert.match(accountAccess, /finish_member_invite[\s\S]*?queueNewMemberPush\(db,invite,userId\)/);
+assert.ok((accountAccess.match(/queueNewMemberPush\(db,invite,userId\)/g) || []).length >= 2,
+  'new-member signup push must cover successful and lost-response completion');
+assert.match(lineLogin, /state\.mode==='link'[\s\S]*?queueAdminPush\(db,[\s\S]*?สมาชิกเชื่อม LINE แล้ว/);
+assert.match(api, /function queueAdminSlipOkPush/);
+assert.equal((api.match(/queueAdminSlipOkPush\(db,/g) || []).length, 2,
+  'SlipOK success must notify on initial approval and automatic retry approval');
+assert.match(shop, /hadExistingOrder[\s\S]*?if\(!hadExistingOrder[\s\S]*?มีคำสั่งซื้อจากร้านค้า/);
 
-console.log('Admin-only Push Notification security and routing checks passed');
+console.log('Admin-only Push Notification security and event-routing checks passed');

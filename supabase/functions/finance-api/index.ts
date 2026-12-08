@@ -6,6 +6,7 @@ import {driveHealth} from '../_shared/drive-health.ts';
 import {financeSite,financeLiffUrl} from '../_shared/line-flex.ts';
 import {changeStudentLogin} from '../_shared/student-login.ts';
 import {adminDb,query,secret,hash,uploadDrive,deleteDrive,readEvidence,checkSlip,isRecentSlip,slipRejectionReason,slipOverpaid,overpaidMessage,discardRejectedSlip,notify,paymentSuccess,deliverNotification,validateImage,validateReceipt} from '../_shared/services.ts';
+import {ADMIN_PUSH_PUBLIC_KEY,sendAdminPush} from '../_shared/admin-push.ts';
 // Return only monthly totals; never expose another member's payment evidence.
 function fundMonthly(payments:any[],incomes:any[],expenses:any[],at=new Date()){
  const now=new Date(at.getTime()+7*3600000),months=Array.from({length:6},(_,i)=>({month:new Date(Date.UTC(now.getUTCFullYear(),now.getUTCMonth()-5+i,1)).toISOString().slice(0,7),income:0,expense:0}));
@@ -137,6 +138,27 @@ Deno.serve(async req=>{
   if(String(input.action||'').startsWith('attendance-'))return json(await attendanceAction(db,profile,input));
   if(String(input.action||'').startsWith('shop-'))return json(await shopAction(db,profile,input,file));
   switch(input.action){
+   case 'admin-push-config':{requireAdmin();return json({public_key:ADMIN_PUSH_PUBLIC_KEY});}
+   case 'admin-push-subscribe':{
+    requireAdmin();
+    const sub=input.subscription||{},endpoint=String(sub.endpoint||'').trim(),p256dh=String(sub.keys?.p256dh||''),authKey=String(sub.keys?.auth||'');
+    let endpointUrl:URL;try{endpointUrl=new URL(endpoint)}catch{throw Error('ข้อมูลอุปกรณ์ไม่ถูกต้อง')}
+    if(endpointUrl.protocol!=='https:'||endpoint.length>2048||!/^https:\/\//i.test(endpoint))throw Error('ปลายทางแจ้งเตือนไม่ถูกต้อง');
+    if(!/^[A-Za-z0-9_-]{20,200}$/.test(p256dh)||!/^[A-Za-z0-9_-]{10,200}$/.test(authKey))throw Error('กุญแจอุปกรณ์ไม่ถูกต้อง');
+    await query(db.from('admin_push_subscriptions').upsert({profile_id:profile.id,endpoint,p256dh,auth:authKey,user_agent:String(input.user_agent||'').slice(0,300),updated_at:new Date().toISOString()},{onConflict:'endpoint'}));
+    return json({ok:true});
+   }
+   case 'admin-push-unsubscribe':{
+    requireAdmin();const endpoint=text(input.endpoint,2048);
+    await query(db.from('admin_push_subscriptions').delete().eq('profile_id',profile.id).eq('endpoint',endpoint));
+    return json({ok:true});
+   }
+   case 'admin-push-test':{
+    requireAdmin();
+    const result=await sendAdminPush(db,{title:'ทดสอบการแจ้งเตือน',body:'Finance MEDTECH พร้อมส่ง Push Notification ให้แอดมินแล้ว',url:financeSite+'?view=dashboard',tag:'finance-admin-push-test'},[profile.id]);
+    if(!result.sent)throw Error(result.failed?'ส่งแจ้งเตือนไม่สำเร็จ กรุณาลองใหม่':'ยังไม่มีอุปกรณ์ที่เปิดรับ Push Notification');
+    return json({ok:true,sent:result.sent});
+   }
    case 'manage-user-history':{requireAdmin();await query(db.rpc('manage_user_history',{p_id:text(input.id,36),p_patch:input.patch||{},p_delete:input.delete===true,p_actor:profile.id}));if(input.delete===true)await cleanupDriveFiles(db);return json({ok:true});}
    case 'prepare-members':{requireAdmin();const count=await query(db.rpc('prepare_registration_members',{p_rows:input.rows,p_actor:profile.id}));return json({count});}
    case 'create-registration-batch':{
@@ -539,7 +561,11 @@ Deno.serve(async req=>{
      if(result.ok&&validDate){await query(db.rpc('decide_payment',{p_id:pid,p_decision:'approved',p_note:'ตรวจสอบผ่าน SlipOK',p_ref:String(detail.transRef),p_actor:null}));verified=true;note='ยืนยันการชำระเงินแล้ว'}
      else note=!validDate&&(result.ok||detail?.transTimestamp)?'สลิปเกิน 48 ชั่วโมง ก่อนสร้างบิล หรือวันเวลาบนสลิปไม่ถูกต้อง':'ผลตรวจต้องตรวจเพิ่มเติม: '+String(result.body.message||detail?.message||'ยอดหรือบัญชีไม่ตรง');
     }catch{note='ตรวจสอบอัตโนมัติไม่สำเร็จ หรือพบเลขอ้างอิงซ้ำ รอแอดมินตรวจ';}
-    if(!verified)await query(db.from('payments').update({status:'review',note:note.slice(0,500)}).eq('id',pid).eq('status','pending'));
+    if(!verified){
+     await query(db.from('payments').update({status:'review',note:note.slice(0,500)}).eq('id',pid).eq('status','pending'));
+     const pushTask=sendAdminPush(db,{title:'มีสลิปรอตรวจสอบ',body:`${String(charge.rounds.title||'บิล').slice(0,90)} · ฿${value.toFixed(2)} มีรายการใหม่ในคิวตรวจสอบ`,url:financeSite+'?view=review',tag:`finance-payment-review-${pid}`});
+     const runtime=(globalThis as any).EdgeRuntime;if(runtime?.waitUntil)runtime.waitUntil(pushTask.catch((e:any)=>console.warn('Admin payment push failed',e)));else await pushTask.catch((e:any)=>console.warn('Admin payment push failed',e));
+    }
     if(verified)await paymentSuccess(db,profile.id,`finance MEDTECH\nยืนยันชำระ ${charge.rounds.title}\nจำนวน ${value.toFixed(2)} บาท`);
     return json({message:verified?'ยืนยันการชำระแล้ว':'บันทึกสลิปแล้ว รอแอดมินตรวจสอบ',status:verified?'approved':'review',payment_id:pid});
    }

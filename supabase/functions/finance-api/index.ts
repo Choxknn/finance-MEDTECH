@@ -7,6 +7,13 @@ import {financeSite,financeLiffUrl} from '../_shared/line-flex.ts';
 import {changeStudentLogin} from '../_shared/student-login.ts';
 import {adminDb,query,secret,hash,uploadDrive,deleteDrive,readEvidence,checkSlip,isRecentSlip,slipRejectionReason,slipOverpaid,overpaidMessage,discardRejectedSlip,notify,paymentSuccess,deliverNotification,validateImage,validateReceipt} from '../_shared/services.ts';
 import {ADMIN_PUSH_PUBLIC_KEY,sendAdminPush} from '../_shared/admin-push.ts';
+function queueAdminPaymentPush(db:any,paymentId:string,billTitle:string,value:number){
+ const task=sendAdminPush(db,{title:'มีสลิปรอตรวจสอบ',body:`${String(billTitle||'บิล').slice(0,90)} · ฿${value.toFixed(2)} มีรายการใหม่ในคิวตรวจสอบ`,url:financeSite,tag:`finance-payment-review-${paymentId}`});
+ const runtime=(globalThis as any).EdgeRuntime;
+ if(runtime?.waitUntil)runtime.waitUntil(task.catch((e:any)=>console.warn('Admin payment push failed',e)));
+ else void task.catch((e:any)=>console.warn('Admin payment push failed',e));
+}
+
 // Return only monthly totals; never expose another member's payment evidence.
 function fundMonthly(payments:any[],incomes:any[],expenses:any[],at=new Date()){
  const now=new Date(at.getTime()+7*3600000),months=Array.from({length:6},(_,i)=>({month:new Date(Date.UTC(now.getUTCFullYear(),now.getUTCMonth()-5+i,1)).toISOString().slice(0,7),income:0,expense:0}));
@@ -557,14 +564,13 @@ Deno.serve(async req=>{
      const validDate=isRecentSlip(detail,charge.rounds.created_at);
      await query(db.from('payments').update({verification:result.body}).eq('id',pid));
      const correction=slipRejectionReason(result.body);if(correction){await query(db.rpc('decide_payment',{p_id:pid,p_decision:'rejected',p_note:correction,p_ref:null,p_actor:null}));await discardRejectedSlip(db,'payments',pid);return json({message:correction,status:'rejected'});}
-     if(validDate&&slipOverpaid(result.body,value)){await query(db.from('payments').update({status:'review',note:overpaidMessage}).eq('id',pid).eq('status','pending'));return json({message:overpaidMessage,status:'review',payment_id:pid,contact_admin:true});}
+     if(validDate&&slipOverpaid(result.body,value)){await query(db.from('payments').update({status:'review',note:overpaidMessage}).eq('id',pid).eq('status','pending'));queueAdminPaymentPush(db,pid,charge.rounds.title,value);return json({message:overpaidMessage,status:'review',payment_id:pid,contact_admin:true});}
      if(result.ok&&validDate){await query(db.rpc('decide_payment',{p_id:pid,p_decision:'approved',p_note:'ตรวจสอบผ่าน SlipOK',p_ref:String(detail.transRef),p_actor:null}));verified=true;note='ยืนยันการชำระเงินแล้ว'}
      else note=!validDate&&(result.ok||detail?.transTimestamp)?'สลิปเกิน 48 ชั่วโมง ก่อนสร้างบิล หรือวันเวลาบนสลิปไม่ถูกต้อง':'ผลตรวจต้องตรวจเพิ่มเติม: '+String(result.body.message||detail?.message||'ยอดหรือบัญชีไม่ตรง');
     }catch{note='ตรวจสอบอัตโนมัติไม่สำเร็จ หรือพบเลขอ้างอิงซ้ำ รอแอดมินตรวจ';}
     if(!verified){
      await query(db.from('payments').update({status:'review',note:note.slice(0,500)}).eq('id',pid).eq('status','pending'));
-     const pushTask=sendAdminPush(db,{title:'มีสลิปรอตรวจสอบ',body:`${String(charge.rounds.title||'บิล').slice(0,90)} · ฿${value.toFixed(2)} มีรายการใหม่ในคิวตรวจสอบ`,url:financeSite+'?view=review',tag:`finance-payment-review-${pid}`});
-     const runtime=(globalThis as any).EdgeRuntime;if(runtime?.waitUntil)runtime.waitUntil(pushTask.catch((e:any)=>console.warn('Admin payment push failed',e)));else await pushTask.catch((e:any)=>console.warn('Admin payment push failed',e));
+     queueAdminPaymentPush(db,pid,charge.rounds.title,value);
     }
     if(verified)await paymentSuccess(db,profile.id,`finance MEDTECH\nยืนยันชำระ ${charge.rounds.title}\nจำนวน ${value.toFixed(2)} บาท`);
     return json({message:verified?'ยืนยันการชำระแล้ว':'บันทึกสลิปแล้ว รอแอดมินตรวจสอบ',status:verified?'approved':'review',payment_id:pid});

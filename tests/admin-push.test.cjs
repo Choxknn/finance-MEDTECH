@@ -37,7 +37,7 @@ assert.match(frontend, /Notification\.requestPermission\(\)/);
 assert.match(frontend, /navigator\.serviceWorker\.register/);
 assert.match(frontend, /admin-push-subscribe/);
 assert.match(frontend, /admin-push-unsubscribe/);
-assert.match(frontend, /Add to Home Screen/);
+assert.match(frontend, /เพิ่มไปยังหน้าจอโฮม/);
 assert.match(layout, /admin&&cfg\.mode==='live'\?mpCard\('แจ้งเตือนบนมือถือ'/);
 assert.match(layout, /data-admin-push-toggle/);
 assert.match(layout, /data-admin-push-test/);

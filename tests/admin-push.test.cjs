@@ -20,8 +20,8 @@ for (const action of ['admin-push-config', 'admin-push-subscribe', 'admin-push-u
 }
 
 assert.match(helper, /\.eq\('role',\s*'admin'\)/);
-assert.match(helper, /\.eq\('active',true\)/);
-assert.match(helper, /\.is\('deleted_at',null\)/);
+assert.match(helper, /\.eq\('active',\s*true\)/);
+assert.match(helper, /\.is\('deleted_at',\s*null\)/);
 assert.match(helper, /get_admin_push_vapid_private_key/);
 assert.match(helper, /webpush\.sendNotification/);
 assert.match(helper, /TTL:\s*3600/);

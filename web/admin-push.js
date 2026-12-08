@@ -2,7 +2,7 @@
   'use strict';
 
   let registrationPromise = null;
-  let syncing = false;
+  const FLOAT_ID = 'admin-push-floater';
 
   const isAdminLive = () => typeof user !== 'undefined'
     && user?.role === 'admin'
@@ -61,45 +61,58 @@
     return registrationPromise;
   }
 
-  function setText(node, value) {
-    if (node && node.textContent !== value) node.textContent = value;
+  function updateFloatPosition(node) {
+    const topbar = document.querySelector('.workspace > .topbar');
+    const rect = topbar?.getBoundingClientRect();
+    const visibleBottom = rect && rect.bottom > 0
+      ? rect.bottom
+      : (topbar?.offsetHeight || 83);
+    const top = Math.max(96, Math.ceil(visibleBottom + 12));
+    node.style.setProperty('--admin-push-float-top', top + 'px');
   }
 
-  async function syncControls() {
-    if (syncing || !isAdminLive()) return;
-    const toggle = document.querySelector('[data-admin-push-toggle]');
-    if (!toggle) return;
-    syncing = true;
-    const test = document.querySelector('[data-admin-push-test]');
-    const hint = document.querySelector('[data-admin-push-hint]');
-    try {
-      if (!pushSupported()) {
-        setText(toggle, 'อุปกรณ์นี้ไม่รองรับ');
-        toggle.disabled = true;
-        if (test) test.disabled = true;
-        setText(hint, 'ลองเปิดผ่านเบราว์เซอร์ที่รองรับและใช้ HTTPS');
-        return;
-      }
-      const reg = await getRegistration();
-      const subscription = await reg.pushManager.getSubscription();
-      setText(toggle, subscription ? 'ปิดการแจ้งเตือนมือถือ' : 'เปิดการแจ้งเตือนมือถือ');
-      toggle.dataset.enabled = subscription ? 'true' : 'false';
-      toggle.disabled = false;
-      if (test) test.disabled = !subscription;
-      setText(hint, subscription
-        ? 'อุปกรณ์นี้พร้อมรับแจ้งเตือนเมื่อมีสลิปใหม่รอตรวจสอบ'
-        : 'เปิดใช้งานบนอุปกรณ์นี้เพื่อรับแจ้งเตือน แม้ไม่ได้เปิดหน้าเว็บ');
-    } catch (error) {
-      setText(toggle, 'ตั้งค่าการแจ้งเตือนไม่สำเร็จ');
-      toggle.disabled = false;
-      if (test) test.disabled = true;
-      setText(hint, error?.message || 'ไม่สามารถเตรียมระบบแจ้งเตือนได้');
-    } finally {
-      syncing = false;
+  function syncFloatingTab() {
+    const current = document.getElementById(FLOAT_ID);
+    const shouldShow = isAdminLive()
+      && pushSupported()
+      && Notification.permission !== 'granted';
+
+    // Once permission is granted, remove the prompt entirely on this device.
+    if (!shouldShow) {
+      current?.remove();
+      return;
     }
+
+    let tab = current;
+    if (!tab) {
+      tab = document.createElement('div');
+      tab.id = FLOAT_ID;
+      tab.className = 'admin-push-floater';
+      tab.innerHTML = `
+        <button type="button" class="admin-push-floater-button" data-admin-push-toggle>
+          <span class="admin-push-floater-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"></path>
+              <path d="M10 21h4"></path>
+            </svg>
+          </span>
+          <span class="admin-push-floater-copy">เปิดการแจ้งเตือนมือถือ</span>
+          <span class="admin-push-floater-arrow" aria-hidden="true">›</span>
+        </button>`;
+      document.body.append(tab);
+    }
+
+    const button = tab.querySelector('[data-admin-push-toggle]');
+    const copy = tab.querySelector('.admin-push-floater-copy');
+    if (button) button.disabled = false;
+    if (copy) copy.textContent = Notification.permission === 'denied'
+      ? 'วิธีอนุญาตการแจ้งเตือน'
+      : 'เปิดการแจ้งเตือนมือถือ';
+    tab.setAttribute('aria-label', 'การแจ้งเตือนสำหรับแอดมิน');
+    updateFloatPosition(tab);
   }
 
-  async function togglePush(button) {
+  async function togglePush() {
     if (!isAdminLive()) throw new Error('ระบบนี้เปิดให้เฉพาะแอดมินเท่านั้น');
     if (!pushSupported()) throw new Error('เบราว์เซอร์นี้ยังไม่รองรับ Push Notification');
     if (isIOS() && !isInstalled()) {
@@ -139,41 +152,37 @@
     message('เปิดรับ Push Notification สำหรับแอดมินแล้ว');
   }
 
-  async function sendTest(button) {
-    if (!isAdminLive()) throw new Error('ระบบนี้เปิดให้เฉพาะแอดมินเท่านั้น');
-    button.disabled = true;
-    try {
-      await api('admin-push-test');
-      message('ส่งการแจ้งเตือนทดสอบแล้ว');
-    } finally {
-      button.disabled = false;
-    }
-  }
-
   document.addEventListener('click', async event => {
     const toggle = event.target.closest?.('[data-admin-push-toggle]');
-    const test = event.target.closest?.('[data-admin-push-test]');
-    if (!toggle && !test) return;
+    if (!toggle) return;
     event.preventDefault();
-    const button = toggle || test;
-    if (button.disabled) return;
-    button.disabled = true;
+    if (toggle.disabled) return;
+    toggle.disabled = true;
     try {
-      if (toggle) await togglePush(toggle);
-      else await sendTest(test);
+      await togglePush();
     } catch (error) {
       message(error?.message || 'ตั้งค่าการแจ้งเตือนไม่สำเร็จ');
     } finally {
-      button.disabled = false;
-      syncControls();
+      syncFloatingTab();
     }
   });
 
   const app = document.getElementById('app');
   if (app && 'MutationObserver' in window) {
-    const observer = new MutationObserver(() => {
-      if (isAdminLive() && document.querySelector('[data-admin-push-toggle]')) syncControls();
-    });
+    const observer = new MutationObserver(syncFloatingTab);
     observer.observe(app, { childList: true, subtree: true });
   }
+
+  window.addEventListener('load', syncFloatingTab);
+  window.addEventListener('resize', () => {
+    const tab = document.getElementById(FLOAT_ID);
+    if (tab) updateFloatPosition(tab);
+  }, { passive: true });
+  window.addEventListener('scroll', () => {
+    const tab = document.getElementById(FLOAT_ID);
+    if (tab) updateFloatPosition(tab);
+  }, { passive: true });
+  document.addEventListener('visibilitychange', syncFloatingTab);
+  window.addEventListener('focus', syncFloatingTab);
+  syncFloatingTab();
 })();

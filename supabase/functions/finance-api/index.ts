@@ -6,12 +6,21 @@ import {driveHealth} from '../_shared/drive-health.ts';
 import {financeSite,financeLiffUrl} from '../_shared/line-flex.ts';
 import {changeStudentLogin} from '../_shared/student-login.ts';
 import {adminDb,query,secret,hash,uploadDrive,deleteDrive,readEvidence,checkSlip,isRecentSlip,slipRejectionReason,slipOverpaid,overpaidMessage,discardRejectedSlip,notify,paymentSuccess,deliverNotification,validateImage,validateReceipt} from '../_shared/services.ts';
-import {ADMIN_PUSH_PUBLIC_KEY,sendAdminPush} from '../_shared/admin-push.ts';
+import {ADMIN_PUSH_PUBLIC_KEY,sendAdminPush,queueAdminPush} from '../_shared/admin-push.ts';
 function queueAdminPaymentPush(db:any,paymentId:string,billTitle:string,value:number){
  const task=sendAdminPush(db,{title:'มีสลิปรอตรวจสอบ',body:`${String(billTitle||'บิล').slice(0,90)} · ฿${value.toFixed(2)} มีรายการใหม่ในคิวตรวจสอบ`,url:financeSite,tag:`finance-payment-review-${paymentId}`});
  const runtime=(globalThis as any).EdgeRuntime;
  if(runtime?.waitUntil)runtime.waitUntil(task.catch((e:any)=>console.warn('Admin payment push failed',e)));
  else void task.catch((e:any)=>console.warn('Admin payment push failed',e));
+}
+
+function queueAdminSlipOkPush(db:any,paymentId:string,memberName:string,studentId:string,billTitle:string,value:number){
+ queueAdminPush(db,{
+  title:'ชำระเงินสำเร็จผ่าน SlipOK',
+  body:String(memberName||'สมาชิก').slice(0,60)+(studentId?' ('+String(studentId).slice(0,20)+')':'')+' · '+String(billTitle||'บิล').slice(0,55)+' · ฿'+Number(value||0).toFixed(2),
+  url:financeSite,
+  tag:'finance-slipok-'+paymentId
+ },'Admin SlipOK payment Push failed');
 }
 
 // Return only monthly totals; never expose another member's payment evidence.
@@ -572,7 +581,10 @@ Deno.serve(async req=>{
      await query(db.from('payments').update({status:'review',note:note.slice(0,500)}).eq('id',pid).eq('status','pending'));
      queueAdminPaymentPush(db,pid,charge.rounds.title,value);
     }
-    if(verified)await paymentSuccess(db,profile.id,`finance MEDTECH\nยืนยันชำระ ${charge.rounds.title}\nจำนวน ${value.toFixed(2)} บาท`);
+    if(verified){
+     queueAdminSlipOkPush(db,pid,profile.name,profile.student_id,charge.rounds.title,value);
+     await paymentSuccess(db,profile.id,`finance MEDTECH\nยืนยันชำระ ${charge.rounds.title}\nจำนวน ${value.toFixed(2)} บาท`);
+    }
     return json({message:verified?'ยืนยันการชำระแล้ว':'บันทึกสลิปแล้ว รอแอดมินตรวจสอบ',status:verified?'approved':'review',payment_id:pid});
    }
    case 'retry-payment':{
@@ -589,6 +601,8 @@ Deno.serve(async req=>{
     if(validDate&&slipOverpaid(result.body,Number(p.amount))){await query(db.from('payments').update({status:'review',note:overpaidMessage}).eq('id',p.id).in('status',['pending','review']));return json({message:overpaidMessage,status:'review',contact_admin:true});}
     if(result.ok&&validDate){
      await query(db.rpc('decide_payment',{p_id:p.id,p_decision:'approved',p_note:'ตรวจสอบผ่าน SlipOK (ตรวจซ้ำ)',p_ref:String(detail.transRef),p_actor:null}));
+     let member:any=null;try{member=await query(db.from('profiles').select('name,student_id').eq('id',p.profile_id).maybeSingle())}catch{}
+     queueAdminSlipOkPush(db,p.id,member?.name||'สมาชิก',member?.student_id||'',p.charges.rounds.title,Number(p.amount));
      await paymentSuccess(db,p.profile_id,`finance MEDTECH\nยืนยันชำระ ${p.charges.rounds.title}\nจำนวน ${Number(p.amount).toFixed(2)} บาท`,true);
      return json({message:'SlipOK ยืนยันการชำระแล้ว'});
     }

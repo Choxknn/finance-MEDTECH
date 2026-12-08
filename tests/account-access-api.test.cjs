@@ -1,6 +1,6 @@
 const fs=require('fs'),vm=require('vm'),assert=require('node:assert/strict'),esbuild=require('esbuild');
 let handler,inviteState='pending',createdPassword='',updatedPassword='',updatedUser='',finishFails=false,deleteCount=0;
-let recoveryResult={id:'otp-row',profile_id:'member-user',line_user_id:'LINE-USER'},verifyValid=false,checkValid=false,loginValid=true,requestArgs=null,verifyArgs=null,checkArgs=null,linePushes=[],revokedUsers=[],securityEvents=[];
+let recoveryResult={id:'otp-row',profile_id:'member-user',line_user_id:'LINE-USER'},verifyValid=false,checkValid=false,loginValid=true,requestArgs=null,verifyArgs=null,checkArgs=null,linePushes=[],adminPushes=[],revokedUsers=[],securityEvents=[];
 const reserve={student_id:'670111',name_prefix:'นาย',first_name:'Fixed',last_name:'Identity',year:'1'};
 const db={
  rpc:async(name,args)=>{
@@ -45,6 +45,7 @@ vm.runInNewContext(esbuild.transformSync(source,{loader:'ts',format:'esm'}).code
  captchaConfig:()=>({site_key:'',enabled:false}),
  protectAccountRequest:async()=>({ipHash:'a'.repeat(64),targetHash:'b'.repeat(64),action:'test'}),
  recordAccountSecurityEvent:async(_db,context,event)=>securityEvents.push({context,event}),
+ queueAdminPush:(_db,payload,label)=>adminPushes.push({payload,label}),
  Response,Request,URL,Date,JSON,Error,AbortSignal,crypto:{getRandomValues:array=>{array[0]=123456;return array}},
  fetch:async(url,options)=>{linePushes.push({url,options});return {ok:true,status:200}},
  console:{warn:()=>{}},accountOtpFlex,passwordChangedFlex
@@ -135,11 +136,15 @@ const request=data=>new Request('https://project.test/functions/v1/account-acces
  assert.equal(r.status,200);
  assert.equal(createdPassword,'Ab1234');
  assert.equal(inviteState,'used');
+ assert.equal(adminPushes.length,1,'successful member signup sends one admin push');
+ assert.equal(adminPushes[0].payload.title,'มีสมาชิกใหม่สมัคร');
+ assert.match(adminPushes[0].payload.body,/670111/);
  r=await handler(request({action:'invite-accept',token:'a'.repeat(64),password:'Ab1234'}));
  assert.equal(r.status,400);
  inviteState='pending';finishFails=true;
  r=await handler(request({action:'invite-accept',token:'a'.repeat(64),password:'Ab1234'}));
  assert.equal(r.status,200);
  assert.equal(deleteCount,0,'Lost response must not delete accepted user');
+ assert.equal(adminPushes.length,2,'a committed signup whose response is lost still notifies admins');
  console.log('LINE OTP recovery: push delivery, generic account responses, hashed OTP verification, password update, and invite protections passed');
 })().catch(error=>{console.error(error);process.exitCode=1});

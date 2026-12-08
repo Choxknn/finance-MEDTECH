@@ -19,11 +19,12 @@ for (const action of ['admin-push-config', 'admin-push-subscribe', 'admin-push-u
   assert.match(block, /requireAdmin\(\)/, `${action} must require admin on the server`);
 }
 
-assert.match(helper, /\.eq\('role','admin'\)/);
+assert.match(helper, /\.eq\('role',\s*'admin'\)/);
 assert.match(helper, /\.eq\('active',true\)/);
 assert.match(helper, /\.is\('deleted_at',null\)/);
 assert.match(helper, /get_admin_push_vapid_private_key/);
 assert.match(helper, /webpush\.sendNotification/);
+assert.match(helper, /TTL:\s*3600/);
 assert.match(migration, /enable row level security/i);
 assert.match(migration, /revoke all on public\.admin_push_subscriptions from public, anon, authenticated/i);
 assert.match(migration, /grant all on public\.admin_push_subscriptions to service_role/i);

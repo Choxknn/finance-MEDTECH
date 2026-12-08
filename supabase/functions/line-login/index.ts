@@ -1,6 +1,7 @@
 import {adminDb,query,secret,hash} from '../_shared/services.ts';
 import {financeSite} from '../_shared/line-flex.ts';
 import {protectAccountRequest,recordAccountSecurityEvent} from '../_shared/bot-protection.ts';
+import {queueAdminPush} from '../_shared/admin-push.ts';
 const callback=financeSite+'line-callback.html';
 const LIFF_ID='2011933909-4qXo3pGn';
 async function registrationSessionHash(db:any,sessionValue:any){
@@ -182,8 +183,16 @@ Deno.serve(async req=>{
   if(state.mode==='link'){
    if(linked&&linked.profile_id!==state.profile)throw Error('LINE นี้เชื่อมกับสมาชิกคนอื่นแล้ว');
    if(linked&&linked.profile_id===state.profile)return json({mode:'link',ok:true,alreadyLinked:true});
+   const linkedMember=await query(db.from('profiles').select('name,student_id').eq('id',state.profile).single());
    await query(db.from('line_accounts').upsert({profile_id:state.profile,line_user_id:identity.sub,display_name:typeof identity.name==='string'?identity.name.slice(0,200):null},{onConflict:'profile_id'}));
-   await query(db.from('line_link_codes').delete().eq('profile_id',state.profile));return json({mode:'link',ok:true});
+   await query(db.from('line_link_codes').delete().eq('profile_id',state.profile));
+   queueAdminPush(db,{
+    title:'สมาชิกเชื่อม LINE แล้ว',
+    body:linkedMember.name+' · รหัส '+(linkedMember.student_id||''),
+    url:financeSite,
+    tag:'finance-line-linked-'+state.profile+'-'+(await hash(identity.sub)).slice(0,16)
+   },'Admin LINE-link Push failed');
+   return json({mode:'link',ok:true});
   }
   if(state.mode!=='login'||!linked)throw Error('LINE นี้ยังไม่เชื่อมบัญชี กรุณาเข้าสู่ระบบด้วยรหัสนักศึกษาแล้วเชื่อม LINE ในหน้าโปรไฟล์');
   await query(db.from('profiles').select('id').eq('id',linked.profile_id).eq('active',true).is('deleted_at',null).single());

@@ -1,0 +1,56 @@
+const fs = require('node:fs');
+const path = require('node:path');
+const assert = require('node:assert/strict');
+
+const read = file => fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
+const api = read('supabase/functions/finance-api/index.ts');
+const helper = read('supabase/functions/_shared/admin-push.ts');
+const migration = read('supabase/migrations/20261208174654_admin_push_subscriptions.sql');
+const frontend = read('web/admin-push.js');
+const worker = read('web/admin-push-sw.js');
+const layout = read('web/material-layout.js');
+const html = read('web/index.html');
+
+for (const action of ['admin-push-config', 'admin-push-subscribe', 'admin-push-unsubscribe', 'admin-push-test']) {
+  const start = api.indexOf(`case '${action}':`);
+  assert.notEqual(start, -1, `missing API action ${action}`);
+  const next = api.indexOf("\n   case '", start + 1);
+  const block = api.slice(start, next < 0 ? undefined : next);
+  assert.match(block, /requireAdmin\(\)/, `${action} must require admin on the server`);
+}
+
+assert.match(helper, /\.eq\('role','admin'\)/);
+assert.match(helper, /\.eq\('active',true\)/);
+assert.match(helper, /\.is\('deleted_at',null\)/);
+assert.match(helper, /get_admin_push_vapid_private_key/);
+assert.match(helper, /webpush\.sendNotification/);
+assert.match(migration, /enable row level security/i);
+assert.match(migration, /revoke all on public\.admin_push_subscriptions from public, anon, authenticated/i);
+assert.match(migration, /grant all on public\.admin_push_subscriptions to service_role/i);
+assert.match(migration, /revoke all on function public\.get_admin_push_vapid_private_key\(\) from public, anon, authenticated/i);
+assert.match(migration, /grant execute on function public\.get_admin_push_vapid_private_key\(\) to service_role/i);
+
+assert.match(frontend, /user\?\.role === 'admin'/);
+assert.match(frontend, /cfg\?\.mode === 'live'/);
+assert.match(frontend, /Notification\.requestPermission\(\)/);
+assert.match(frontend, /navigator\.serviceWorker\.register/);
+assert.match(frontend, /admin-push-subscribe/);
+assert.match(frontend, /admin-push-unsubscribe/);
+assert.match(frontend, /Add to Home Screen/);
+assert.match(layout, /admin&&cfg\.mode==='live'\?mpCard\('แจ้งเตือนบนมือถือ'/);
+assert.match(layout, /data-admin-push-toggle/);
+assert.match(layout, /data-admin-push-test/);
+assert.match(html, /manifest\.webmanifest/);
+assert.match(html, /admin-push\.js\?v=/);
+
+assert.match(worker, /addEventListener\('push'/);
+assert.match(worker, /showNotification/);
+assert.match(worker, /addEventListener\('notificationclick'/);
+assert.match(worker, /target\.origin === self\.location\.origin/);
+
+assert.match(api, /queueAdminPaymentPush\(db,pid,charge\.rounds\.title,value\)/);
+assert.equal((api.match(/queueAdminPaymentPush\(db,pid,charge\.rounds\.title,value\)/g) || []).length, 2,
+  'both overpaid and manual-review slip outcomes must alert admins');
+assert.match(api, /case 'admin-push-test':[\s\S]*?requireAdmin\(\)/);
+
+console.log('Admin-only Push Notification security and routing checks passed');

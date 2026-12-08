@@ -1,5 +1,6 @@
 import {shopPaymentAction} from './shop-payment.ts';
 import {query,validateImage} from './services.ts';
+import {queueAdminPush} from './admin-push.ts';
 export async function shopAction(db:any,profile:any,input:any,file:File|null){
  const admin=profile.role==='admin',action=input.action;
  if(!action.startsWith('shop-'))return null;
@@ -13,7 +14,16 @@ export async function shopAction(db:any,profile:any,input:any,file:File|null){
  }
  if(action==='shop-export'){requireAdmin();const page=Number(input.page)||0;if(!Number.isInteger(page)||page<0)throw Error('หน้าไม่ถูกต้อง');return {orders:await query(db.from('shop_orders').select('*').is('deleted_at',null).eq('checkout_draft',false).order('created_at',{ascending:false}).order('id').range(page*500,page*500+499))}}
  if(action==='shop-cancel-checkout'){await query(db.rpc('cancel_shop_checkout',{p_id:input.id,p_profile:profile.id}));return {ok:true}}
- if(action==='shop-order')return {order:await query(db.rpc('place_shop_order',{p_id:input.request_id,p_profile:profile.id,p_product:input.product_id,p_quantity:Number(input.quantity),p_note:String(input.note||''),p_choices:input.choices||{}}))};
+ if(action==='shop-order'){
+  const hadExistingOrder=!!(await query(db.from('shop_orders').select('id').eq('id',input.request_id).maybeSingle()));
+  const order=await query(db.rpc('place_shop_order',{p_id:input.request_id,p_profile:profile.id,p_product:input.product_id,p_quantity:Number(input.quantity),p_note:String(input.note||''),p_choices:input.choices||{}}));
+  if(!hadExistingOrder&&!order.checkout_draft)queueAdminPush(db,{
+   title:'มีคำสั่งซื้อจากร้านค้า',
+   body:String(order.buyer_name||'สมาชิก')+(order.student_id?' ('+order.student_id+')':'')+' · '+String(order.product_title||'สินค้า')+' × '+order.quantity+' · ฿'+Number(order.total||0).toFixed(2),
+   tag:'finance-shop-order-'+order.id
+  },'Admin shop-order Push failed');
+  return {order};
+ }
  if(action==='shop-get'){
   let q=db.from('shop_orders').select('*').is('deleted_at',null);q=input.scan_token?q.eq('scan_token',input.scan_token):q.eq('id',input.id);if(!admin)q=q.eq('profile_id',profile.id);
   const order=await query(q.single());const payments=await query(db.from('shop_payments').select('id,amount,status,note,drive_file_id,created_at,reviewed_at').eq('order_id',order.id).order('created_at',{ascending:false}));return {order,payments};

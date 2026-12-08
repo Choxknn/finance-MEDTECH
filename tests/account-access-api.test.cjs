@@ -42,6 +42,7 @@ vm.runInNewContext(esbuild.transformSync(source,{loader:'ts',format:'esm'}).code
  query:async promise=>{const result=await promise;if(result.error)throw Error(result.error.message);return result.data},
  hash:async value=>'digest:'+value,
  secret:key=>key==='SUPABASE_SERVICE_ROLE_KEY'?'service-secret':'line-secret',
+ financeSite:'https://finance.test/',
  captchaConfig:()=>({site_key:'',enabled:false}),
  protectAccountRequest:async()=>({ipHash:'a'.repeat(64),targetHash:'b'.repeat(64),action:'test'}),
  recordAccountSecurityEvent:async(_db,context,event)=>securityEvents.push({context,event}),

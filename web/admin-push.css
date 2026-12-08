@@ -1,0 +1,62 @@
+.admin-push-floater{
+  position:fixed;
+  z-index:29;
+  top:var(--admin-push-float-top,96px);
+  left:50%;
+  width:max-content;
+  max-width:calc(100vw - 28px);
+  transform:translateX(-50%);
+  pointer-events:none;
+  transition:top .18s ease,opacity .18s ease,transform .18s ease;
+}
+.admin-push-floater-button{
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  gap:10px;
+  width:100%;
+  min-height:52px;
+  padding:8px 18px 8px 10px;
+  border:1px solid #f0dce5;
+  border-radius:999px;
+  background:rgba(255,255,255,.97);
+  color:#443342;
+  box-shadow:0 8px 24px rgba(76,28,52,.16),0 2px 6px rgba(76,28,52,.06);
+  font-size:13px;
+  font-weight:600;
+  letter-spacing:0;
+  white-space:nowrap;
+  pointer-events:auto;
+  -webkit-backdrop-filter:blur(16px);
+  backdrop-filter:blur(16px);
+  transition:background .18s ease,box-shadow .18s ease,transform .18s ease;
+}
+.admin-push-floater-button:hover:not(:disabled){
+  background:#fff;
+  box-shadow:0 10px 27px rgba(76,28,52,.2),0 2px 7px rgba(76,28,52,.08);
+  transform:translateY(-1px);
+}
+.admin-push-floater-button:active:not(:disabled){transform:scale(.98)}
+.admin-push-floater-button:focus-visible{outline:3px solid #b9234860;outline-offset:3px}
+.admin-push-floater-button:disabled{opacity:.7;cursor:wait}
+.admin-push-floater-icon{
+  display:grid;
+  place-items:center;
+  width:34px;
+  height:34px;
+  flex:0 0 34px;
+  border-radius:50%;
+  background:#fff0f4;
+  color:#b92348;
+}
+.admin-push-floater-icon svg{width:18px;height:18px}
+.admin-push-floater-copy{overflow:hidden;text-overflow:ellipsis}
+.admin-push-floater-arrow{margin-left:2px;color:#b92348;font-size:24px;font-weight:400;line-height:1}
+@media(max-width:600px){
+  .admin-push-floater{max-width:calc(100vw - 24px)}
+  .admin-push-floater-button{min-height:48px;padding:7px 15px 7px 9px;gap:8px;font-size:12px}
+  .admin-push-floater-icon{width:32px;height:32px;flex-basis:32px}
+}
+@media(prefers-reduced-motion:reduce){
+  .admin-push-floater,.admin-push-floater-button{transition:none}
+}

@@ -1,6 +1,17 @@
 import {captchaConfig,protectAccountRequest,recordAccountSecurityEvent} from '../_shared/bot-protection.ts';
 import {adminDb,query,hash,secret} from '../_shared/services.ts';
-import {accountOtpFlex,passwordChangedFlex} from '../_shared/line-flex.ts';
+import {accountOtpFlex,passwordChangedFlex,financeSite} from '../_shared/line-flex.ts';
+import {queueAdminPush} from '../_shared/admin-push.ts';
+function queueNewMemberPush(db:any,invite:any,userId:string){
+ const name=[invite?.name_prefix,invite?.first_name,invite?.last_name].filter((part:any)=>typeof part==='string'&&part.trim()).join('');
+ const studentId=String(invite?.student_id||'').slice(0,20);
+ queueAdminPush(db,{
+  title:'มีสมาชิกใหม่สมัคร',
+  body:[name,studentId?'รหัส '+studentId:null,invite?.batch_id?'สมัครผ่าน LINE':null].filter(Boolean).join(' · '),
+  url:financeSite,
+  tag:'finance-member-signup-'+userId
+ },'Admin member-signup Push failed');
+}
 Deno.serve(async req=>{
  const origin=req.headers.get('origin')||'',allowed=(Deno.env.get('ALLOWED_ORIGINS')||'').split(',').map(s=>s.trim());
  const headers={'Access-Control-Allow-Origin':allowed.includes(origin)?origin:'null','Access-Control-Allow-Headers':'apikey,content-type','Access-Control-Allow-Methods':'POST,OPTIONS','Cache-Control':'no-store','Vary':'Origin'};
@@ -121,11 +132,12 @@ Deno.serve(async req=>{
    if(created.error||!created.data.user)throw Error('สร้างบัญชีไม่ได้ รหัสนักศึกษาอาจมีบัญชีแล้ว กรุณาติดต่อผู้ดูแลระบบ');
    userId=created.data.user.id;
    await query(db.rpc('finish_member_invite',{p_hash:tokenHash,p_user:userId}));completed=true;
+   queueNewMemberPush(db,invite,userId);
    return json({ok:true});
   }catch(error){
    // Never undo an accepted signup when the finish response was lost.
    const state=await query(db.from('member_invites').select('status').eq('token_hash',tokenHash).single());
-   if(state.status==='used')return json({ok:true});
+   if(state.status==='used'){if(userId)queueNewMemberPush(db,invite,userId);return json({ok:true});
    if(!completed){if(userId){const removed=await db.auth.admin.deleteUser(userId);if(removed.error)throw Error('สร้างบัญชีไม่สำเร็จ กรุณาติดต่อผู้ดูแลระบบ')}await query(db.from('member_invites').update({status:'pending'}).eq('token_hash',tokenHash).eq('status','processing'))}
    throw error;
   }

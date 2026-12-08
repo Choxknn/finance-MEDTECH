@@ -9,6 +9,17 @@ type AdminPushPayload = {
   tag?: string;
 };
 
+export function queueAdminPush(
+  db: any,
+  payload: AdminPushPayload,
+  logLabel = 'Admin Push delivery failed',
+) {
+  const task = sendAdminPush(db, payload);
+  const runtime = (globalThis as any).EdgeRuntime;
+  if (runtime?.waitUntil) runtime.waitUntil(task.catch(() => console.warn(logLabel)));
+  else void task.catch(() => console.warn(logLabel));
+}
+
 export async function sendAdminPush(
   db: any,
   payload: AdminPushPayload,

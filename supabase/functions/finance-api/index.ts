@@ -649,7 +649,7 @@ Deno.serve(async req=>{
      return [{charge_id:c.id,due_date:r.due_date,title:'แจ้งเตือนกำหนดชำระ',body:`${r.title}\nยอดค้าง ${due.toFixed(2)} บาท\nครบกำหนด ${deadline}\nกรุณาตรวจสอบยอดล่าสุดก่อนชำระเงิน`}];});
     if(input.action==='remind-preview')return json({items});
     if(input.confirmation!=='ส่งแจ้งเตือน')throw Error('กรุณาตรวจสอบก่อนส่ง');
-    const ids=Array.isArray(input.charge_ids)?input.charge_ids:[];if(!ids.length||ids.length>50)throw Error('เลือกรายการ 1–50 บิล');
+    const ids=Array.isArray(input.charge_ids)?input.charge_ids:[];if(!ids.length||ids.length>100)throw Error('เลือกรายการ 1–100 บิล');
     const selected=items.filter((i:any)=>ids.includes(i.charge_id));if(!selected.length)throw Error('ไม่มีรายการที่ต้องแจ้งเตือนแล้ว');
     const recent=await query(db.from('notifications').select('id').eq('profile_id',p.id).eq('message_kind','reminder').gte('created_at',new Date(Date.now()-60000).toISOString()).limit(1));if(recent.length)throw Error('เพิ่งส่งแจ้งเตือน กรุณารออย่างน้อย 1 นาที');
     let sent=0;for(const i of selected){const n=await query(db.from('notifications').insert({profile_id:p.id,title:i.title,body:i.body,message_kind:'reminder',reminder_charge_id:i.charge_id,reminder_key:`${i.charge_id}:${i.due_date}:manual-${crypto.randomUUID()}`,expires_at:new Date(Date.now()+600000).toISOString(),delivery_started_at:new Date().toISOString()}).select('*').single());if(await deliverNotification(db,n)==='sent')sent++;}

@@ -22,6 +22,8 @@ begin
  update payments set status='approved' where charge_id=c;
  update charges set fee_settled=10 where id=c;
  if charge_fee_at(c,d+interval '4 days')<>10 then raise exception 'settled fee changed';end if;
+ update rounds set penalty_enabled=false where id=r;
+ if charge_fee_at(c,d+interval '4 days')<>10 then raise exception 'settled fee changed when penalty disabled';end if;
 end;$$;
-select 'PASS: exact clock boundary, daily steps, cap, date-only policy, pending and settled fees, deadline guard' as result;
+select 'PASS: exact clock boundary, daily steps, cap, date-only policy, pending and settled fees remain fixed when penalties are disabled, deadline guard' as result;
 rollback;
